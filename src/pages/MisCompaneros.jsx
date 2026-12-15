@@ -3,6 +3,8 @@ import {
   buscarUsuarios,
   dejarDeSeguirUsuario,
   obtenerAmigos,
+  obtenerMiPerfil,
+  obtenerSeguidores,
   seguirUsuario,
 } from '../services/usuario'
 
@@ -163,6 +165,26 @@ function TarjetaAmigo({ usuario, indice, enviando, alConfirmarDejar }) {
   )
 }
 
+function TarjetaSeguidor({ usuario, indice }) {
+  const gradiente = AVATAR_GRADIENTS[indice % AVATAR_GRADIENTS.length]
+
+  return (
+    <article className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm">
+      <div
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${gradiente} text-sm font-bold text-white`}
+      >
+        {iniciales(usuario)}
+      </div>
+      <div className="min-w-0">
+        <h3 className="truncate text-sm font-semibold text-cft-carbon">
+          {nombreCompleto(usuario)}
+        </h3>
+        <p className="mt-0.5 text-xs text-neutral-500">Te sigue</p>
+      </div>
+    </article>
+  )
+}
+
 // alerta previa antes de dejar de seguir: modal de confirmación
 function ModalDejarDeSeguir({ usuario, enviando, alCancelar, alConfirmar }) {
   return (
@@ -231,8 +253,10 @@ function ModalDejarDeSeguir({ usuario, enviando, alCancelar, alConfirmar }) {
   )
 }
 
-function MisCompaneros({ alExpirarSesion }) {
+function MisCompaneros({ alExpirarSesion, alActualizarUsuario }) {
   const [amigos, setAmigos] = useState([])
+  const [seguidores, setSeguidores] = useState([])
+  const [perfil, setPerfil] = useState(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState(null)
   const [busqueda, setBusqueda] = useState('')
@@ -250,19 +274,43 @@ function MisCompaneros({ alExpirarSesion }) {
     [amigos],
   )
 
-  // carga inicial: la lista de amigos al entrar a la vista
+  // carga listas y contadores del usuario autenticado al entrar a la vista
   useEffect(() => {
-    obtenerAmigos()
-      .then(setAmigos)
-      .catch((e) => {
+    let activo = true
+
+    async function cargarRed() {
+      setCargando(true)
+      try {
+        const [siguiendo, seguidoresUsuario, perfilUsuario] = await Promise.all([
+          obtenerAmigos(),
+          obtenerSeguidores(),
+          obtenerMiPerfil(),
+        ])
+        if (!activo) return
+        setAmigos(siguiendo)
+        setSeguidores(seguidoresUsuario)
+        setPerfil(perfilUsuario)
+      } catch (e) {
+        if (!activo) return
         if (e.status === 401) {
           alExpirarSesion?.()
           return
         }
         setError(e.message)
-      })
-      .finally(() => setCargando(false))
+      } finally {
+        if (activo) setCargando(false)
+      }
+    }
+
+    cargarRed()
+    return () => {
+      activo = false
+    }
   }, [alExpirarSesion])
+
+  useEffect(() => {
+    if (perfil) alActualizarUsuario?.(perfil)
+  }, [perfil, alActualizarUsuario])
 
   // al teclear: menos de 2 caracteres limpia al tiro; con 2+ se marca
   // "buscando" y el efecto de abajo consulta tras el debounce
@@ -318,21 +366,39 @@ function MisCompaneros({ alExpirarSesion }) {
     setConfirmarDejar(null)
   }
 
+  function ajustarConteoSiguiendo(cambio) {
+    setPerfil((actual) =>
+      actual
+        ? {
+            ...actual,
+            followingCount: Math.max(
+              0,
+              (Number(actual.followingCount) || 0) + cambio,
+            ),
+          }
+        : actual,
+    )
+  }
+
   async function seguir(u) {
     if (enviando[u.id]) return
+    const yaLoSigo = siguiendoIds.has(u.id)
     setEnviando((a) => ({ ...a, [u.id]: true }))
     setErrorAccion('')
     try {
       await seguirUsuario(u.id)
       agregarAmigo(u)
+      if (!yaLoSigo) ajustarConteoSiguiendo(1)
     } catch (e) {
       if (e.status === 401) {
         alExpirarSesion?.()
         return
       }
       // 409 "ya lo sigues" → el estado queda correcto igual
-      if (e.status === 409) agregarAmigo(u)
-      else setErrorAccion(e.message)
+      if (e.status === 409) {
+        agregarAmigo(u)
+        if (!yaLoSigo) ajustarConteoSiguiendo(1)
+      } else setErrorAccion(e.message)
     } finally {
       setEnviando((a) => ({ ...a, [u.id]: false }))
     }
@@ -341,19 +407,23 @@ function MisCompaneros({ alExpirarSesion }) {
   async function dejarDeSeguir() {
     const u = confirmarDejar
     if (!u || enviando[u.id]) return
+    const yaLoSigo = siguiendoIds.has(u.id)
     setEnviando((a) => ({ ...a, [u.id]: true }))
     setErrorAccion('')
     try {
       await dejarDeSeguirUsuario(u.id)
       quitarAmigo(u.id)
+      if (yaLoSigo) ajustarConteoSiguiendo(-1)
     } catch (e) {
       if (e.status === 401) {
         alExpirarSesion?.()
         return
       }
       // 409 "no sigues a este usuario" → sincroniza la lista igual
-      if (e.status === 409) quitarAmigo(u.id)
-      else setErrorAccion(e.message)
+      if (e.status === 409) {
+        quitarAmigo(u.id)
+        if (yaLoSigo) ajustarConteoSiguiendo(-1)
+      } else setErrorAccion(e.message)
     } finally {
       setEnviando((a) => ({ ...a, [u.id]: false }))
     }
@@ -369,10 +439,8 @@ function MisCompaneros({ alExpirarSesion }) {
         </h1>
         <p className="mt-1 text-sm text-neutral-500">
           {cargando
-            ? 'Cargando tus amigos…'
-            : amigos.length === 0
-              ? 'Busca a tus compañeros para empezar a seguirlos'
-              : `Sigues a ${amigos.length} ${amigos.length === 1 ? 'compañero' : 'compañeros'}`}
+            ? 'Cargando tu red social…'
+            : `${perfil?.followingCount ?? 0} siguiendo · ${perfil?.followersCount ?? 0} seguidores`}
         </p>
       </header>
 
@@ -470,27 +538,27 @@ function MisCompaneros({ alExpirarSesion }) {
         </section>
       )}
 
-      {/* mis amigos: usuarios que sigo */}
+      {error && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
+          <p className="font-medium text-red-700">
+            No se pudieron cargar tus listas
+          </p>
+          <p className="mt-1 text-sm text-red-500">{error}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 rounded-full bg-red-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
+
+      {/* usuarios que sigo */}
       <section className="space-y-3">
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
-          Mis amigos{!cargando && ` · ${amigos.length}`}
+          Siguiendo{!cargando && ` · ${perfil?.followingCount ?? 0}`}
         </p>
-
-        {error && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-            <p className="font-medium text-red-700">
-              No se pudieron cargar tus amigos
-            </p>
-            <p className="mt-1 text-sm text-red-500">{error}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-4 rounded-full bg-red-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700"
-            >
-              Reintentar
-            </button>
-          </div>
-        )}
 
         {cargando && !error && (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -544,6 +612,46 @@ function MisCompaneros({ alExpirarSesion }) {
                 indice={i}
                 enviando={!!enviando[u.id]}
                 alConfirmarDejar={setConfirmarDejar}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
+          Seguidores{!cargando && ` · ${perfil?.followersCount ?? 0}`}
+        </p>
+
+        {cargando && !error && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div
+                key={i}
+                className="flex animate-pulse items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-4"
+              >
+                <div className="h-12 w-12 rounded-full bg-neutral-200" />
+                <div className="h-4 w-28 rounded bg-neutral-200" />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!cargando && !error && seguidores.length === 0 && (
+          <div className="rounded-2xl border border-dashed border-neutral-300 bg-white p-8 text-center">
+            <p className="text-sm font-medium text-neutral-600">
+              Aún no tienes seguidores
+            </p>
+          </div>
+        )}
+
+        {!cargando && !error && seguidores.length > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {seguidores.map((usuario, indice) => (
+              <TarjetaSeguidor
+                key={usuario.id}
+                usuario={usuario}
+                indice={indice}
               />
             ))}
           </div>

@@ -66,6 +66,10 @@ API lista en https://backend-react-fcsl.onrender.com/api-backend
 | DELETE | `/comment-reactions/:id` | No | Quitar una reacción de un comentario |
 | GET | `/users` | No | Listar usuarios |
 | GET | `/users/:id` | No | Usuario con sus posts |
+| GET | `/notifications` | Sí | Historial de notificaciones |
+| GET | `/notifications/unread-count` | Sí | Conteo de notificaciones no leídas |
+| PUT | `/notifications/:id/read` | Sí | Marcar una notificación como leída |
+| PUT | `/notifications/read-all` | Sí | Marcar todas las notificaciones como leídas |
 
 > **Reacciones y comentarios no piden token** (por ahora). Si quien
 > reacciona/comenta inició sesión, tu frontend envía `"userId": <id del usuario>`
@@ -182,12 +186,30 @@ Devuelve los datos del usuario dueño del token. **Requiere token.**
     "lastName": "Demo",
     "rut": "11.111.111-1",
     "email": "docente@cft.cl",
+    "followersCount": 3,
+    "followingCount": 12,
     "createdAt": "2026-10-28T03:15:59.615Z"
   }
 }
 ```
 
 **Errores posibles:** 401 sin token o token expirado.
+
+### PUT `/auth/me`
+
+Actualiza el nombre, apellido y RUT del usuario autenticado. **Requiere token.**
+El correo no es editable; si se incluye `email` en el body, la API responde
+400.
+
+**Body:**
+
+```json
+{
+  "name": "Docente",
+  "lastName": "Demo",
+  "rut": "11.111.111-1"
+}
+```
 
 ---
 
@@ -635,6 +657,47 @@ Lista todos los usuarios. **No requiere token.**
 }
 ```
 
+### GET `/users/search?q=<texto>`
+
+Busca usuarios para seguirlos. **Requiere token.** La búsqueda requiere al
+menos 2 caracteres y no incluye correos en los resultados.
+
+**Respuesta `200 OK`:**
+
+```json
+{
+  "users": [
+    { "id": "507f1f77bcf86cd799439011", "name": "Docente", "lastName": "Demo" }
+  ]
+}
+```
+
+### GET `/users/me/following`
+
+Devuelve la lista de usuarios que sigue el usuario autenticado. **Requiere
+token.**
+
+**Respuesta `200 OK`:** `{ "following": [{ "id": "...", "name": "...", "lastName": "..." }] }`
+
+### GET `/users/me/followers`
+
+Devuelve la lista de usuarios que siguen al usuario autenticado. **Requiere
+token.**
+
+**Respuesta `200 OK`:** `{ "followers": [{ "id": "...", "name": "...", "lastName": "..." }] }`
+
+### POST `/users/:id/follow`
+
+Sigue a un usuario. **Requiere token.**
+
+**Respuesta `200 OK`:** `{ "following": true, "followersCount": 1 }`
+
+### DELETE `/users/:id/follow`
+
+Deja de seguir a un usuario. **Requiere token.**
+
+**Respuesta `200 OK`:** `{ "following": false, "followersCount": 0 }`
+
 ### GET `/users/:id`
 
 Obtiene un usuario con sus posts. **No requiere token.**
@@ -656,6 +719,66 @@ Obtiene un usuario con sus posts. **No requiere token.**
   }
 }
 ```
+
+---
+
+## Notificaciones
+
+Todas estas rutas requieren token JWT.
+
+### GET `/notifications`
+
+Devuelve el historial del usuario autenticado. Acepta `limit` (por defecto 20,
+máximo 50) y `cursor` para paginar.
+
+**Respuesta `200 OK`:**
+
+```json
+{
+  "notifications": [
+    {
+      "id": "507f1f77bcf86cd799439012",
+      "type": "reaction:on-post",
+      "reaction": "like",
+      "read": false,
+      "createdAt": "2026-12-15T12:00:00.000Z",
+      "actor": { "id": "...", "name": "Ana", "lastName": "Pérez" },
+      "post": { "id": "...", "title": "Mi publicación", "wall": null },
+      "comment": null
+    }
+  ],
+  "nextCursor": null,
+  "unreadCount": 1
+}
+```
+
+Los tipos documentados son `follow`, `comment:on-post`, `reaction:on-post` y
+`reaction:on-comment`. El campo `actor` identifica a quien realizó la acción;
+`post`, `comment` y `reaction` aportan el contexto cuando corresponda.
+
+### GET `/notifications/unread-count`
+
+Devuelve el número total de notificaciones no leídas:
+
+```json
+{ "unreadCount": 4 }
+```
+
+### PUT `/notifications/:id/read`
+
+Marca como leída una notificación del usuario autenticado.
+
+**Respuesta `200 OK`:** `{ "notification": { "id": "...", "read": true } }`
+
+### PUT `/notifications/read-all`
+
+Marca todas las notificaciones del usuario autenticado como leídas.
+
+**Respuesta `200 OK`:** `{ "marked": 3 }`
+
+Las notificaciones nuevas también pueden llegar por el evento WebSocket
+`notification:new`. Errores posibles: `401` sin sesión, `403` si la notificación
+pertenece a otro usuario y `404` si no existe.
 
 ---
 

@@ -1,14 +1,20 @@
 export const API_URL = import.meta.env.VITE_API_URL
 
+const MENSAJES_HTTP = {
+  400: 'La solicitud no es válida. Revisa los datos e inténtalo nuevamente.',
+  401: 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.',
+  409: 'La solicitud entra en conflicto con el estado actual. Actualiza e inténtalo nuevamente.',
+}
+
 // fetch centralizado de la API. pensado para el cold start del servidor
 // en Render (plan free): duerme tras ~15 min y el despertar tarda hasta
 // ~1 minuto, así que NO hay timeout corto — la request espera lo que haga
 // falta. agrega el token automáticamente cuando hay sesión.
 export async function apiFetch(ruta, opciones = {}, mensajeError = 'Ocurrió un error inesperado') {
-  const cabeceras = { ...opciones.headers }
+  const cabeceras = new Headers(opciones.headers)
   const token = localStorage.getItem('token')
   if (token) {
-    cabeceras.Authorization = `Bearer ${token}`
+    cabeceras.set('Authorization', `Bearer ${token}`)
   }
 
   let respuesta
@@ -37,7 +43,9 @@ export async function apiFetch(ruta, opciones = {}, mensajeError = 'Ocurrió un 
   if (!respuesta.ok) {
     // guardamos el status para que la app pueda detectar un 401
     // (sesión expirada) y los errores de negocio (409, 404, etc.)
-    const error = new Error(datos.error || mensajeError)
+    const mensaje =
+      datos.error || MENSAJES_HTTP[respuesta.status] || mensajeError
+    const error = new Error(mensaje)
     error.status = respuesta.status
     // el cuerpo completo queda disponible para errores de negocio que
     // traen datos extra (ej. 409 de manage incluye memberEditUntil, y los
@@ -48,4 +56,9 @@ export async function apiFetch(ruta, opciones = {}, mensajeError = 'Ocurrió un 
   }
 
   return datos
+}
+
+// Ping no bloqueante para despertar el backend antes de que el usuario inicie sesión.
+export async function despertarServidor() {
+  return apiFetch('/health', {}, 'No se pudo conectar con el servidor')
 }

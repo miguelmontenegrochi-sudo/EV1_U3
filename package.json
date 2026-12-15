@@ -1,16 +1,16 @@
 {
-  "name": "EVF_U3",
+  "name": "EV1_U3",
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "homepage": "https://miguelmontenegrochi.github.io/EVF_U3",
+  "homepage": "https://miguelmontenegrochi-sudo.github.io/EV1_U3",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
     "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist"
+    "deploy": "gh-pages -d dist --repo https://github.com/miguelmontenegrochi-sudo/EV1_U3.git"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

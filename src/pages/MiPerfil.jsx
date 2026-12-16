@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   actualizarMiPerfil,
+  obtenerAmigos,
   obtenerMiPerfil,
+  obtenerSeguidores,
+  obtenerUsuarios,
 } from '../services/usuario'
 
 const inputClass =
@@ -17,6 +20,11 @@ function MiPerfil({ alExpirarSesion, alActualizarUsuario }) {
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
   const [intento, setIntento] = useState(0)
+  const [amigos, setAmigos] = useState([])
+  const [seguidores, setSeguidores] = useState([])
+  const [cargandoRed, setCargandoRed] = useState(true)
+  const [errorRed, setErrorRed] = useState('')
+  const [busqueda, setBusqueda] = useState('')
   const [datosEditables, setDatosEditables] = useState({
     name: '',
     lastName: '',
@@ -59,6 +67,92 @@ function MiPerfil({ alExpirarSesion, alActualizarUsuario }) {
       activo = false
     }
   }, [intento, alExpirarSesion])
+
+  useEffect(() => {
+    let activo = true
+
+    async function cargarRed() {
+      setCargandoRed(true)
+      setErrorRed('')
+
+      try {
+        const [siguiendo, seguidoresUsuario, usuarios] = await Promise.all([
+          obtenerAmigos(),
+          obtenerSeguidores(),
+          obtenerUsuarios(),
+        ])
+        if (!activo) return
+
+        const usuariosPorId = new Map(
+          (usuarios ?? [])
+            .filter((usuario) => usuario?.id != null || usuario?._id != null)
+            .map((usuario) => [
+              String(usuario.id ?? usuario._id),
+              usuario,
+            ]),
+        )
+
+        const enriquecer = (lista) =>
+          (lista ?? []).map((usuario) => {
+            const usuarioCompleto = usuariosPorId.get(
+              String(usuario.id ?? usuario._id),
+            )
+            return usuarioCompleto
+              ? { ...usuario, ...usuarioCompleto }
+              : usuario
+          })
+
+        setAmigos(enriquecer(siguiendo))
+        setSeguidores(enriquecer(seguidoresUsuario))
+      } catch (e) {
+        if (!activo) return
+        if (e.status === 401) {
+          alExpirarSesion?.()
+          return
+        }
+        setErrorRed(e.message)
+      } finally {
+        if (activo) setCargandoRed(false)
+      }
+    }
+
+    cargarRed()
+    return () => {
+      activo = false
+    }
+  }, [alExpirarSesion])
+
+  const filtroNormalizado = busqueda.trim().toLocaleLowerCase('es')
+  const amigosFiltrados = useMemo(() => {
+    if (!filtroNormalizado) return amigos
+    return amigos.filter((usuario) =>
+      [
+        usuario.name,
+        usuario.lastName,
+        `${usuario.name ?? ''} ${usuario.lastName ?? ''}`,
+        usuario.email,
+      ]
+        .filter(Boolean)
+        .some((valor) =>
+          String(valor).toLocaleLowerCase('es').includes(filtroNormalizado),
+        ),
+    )
+  }, [amigos, filtroNormalizado])
+  const seguidoresFiltrados = useMemo(() => {
+    if (!filtroNormalizado) return seguidores
+    return seguidores.filter((usuario) =>
+      [
+        usuario.name,
+        usuario.lastName,
+        `${usuario.name ?? ''} ${usuario.lastName ?? ''}`,
+        usuario.email,
+      ]
+        .filter(Boolean)
+        .some((valor) =>
+          String(valor).toLocaleLowerCase('es').includes(filtroNormalizado),
+        ),
+    )
+  }, [seguidores, filtroNormalizado])
 
   if (cargando) {
     return (
@@ -339,19 +433,170 @@ function MiPerfil({ alExpirarSesion, alActualizarUsuario }) {
           </p>
         )}
 
-        <p className="mt-7 border-t border-neutral-200 pt-5 text-center text-sm text-neutral-600">
-          <strong className="font-semibold text-cft-carbon">
-            {perfil.followersCount}
-          </strong>{' '}
-          {perfil.followersCount === 1 ? 'seguidor' : 'seguidores'}
-          <span className="mx-2 text-neutral-300" aria-hidden="true">
-            ·
-          </span>
-          <strong className="font-semibold text-cft-carbon">
-            {perfil.followingCount}
-          </strong>{' '}
-          siguiendo
-        </p>
+        <div className="mt-7 border-t border-neutral-200 pt-6">
+          <div className="mb-4 flex items-end justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-cft-carbon">
+                Mi red
+              </h2>
+              <p className="mt-1 text-sm text-neutral-500">
+                {perfil.followingCount ?? amigos.length} siguiendo ·{' '}
+                {perfil.followersCount ?? seguidores.length}{' '}
+                {(perfil.followersCount ?? seguidores.length) === 1
+                  ? 'seguidor'
+                  : 'seguidores'}
+              </p>
+            </div>
+          </div>
+
+          <div className="relative mb-5">
+            <svg
+              className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-neutral-400"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"
+              />
+            </svg>
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar por nombre o correo..."
+              aria-label="Buscar amigos y seguidores"
+              className="w-full rounded-full border border-neutral-200 bg-neutral-50 py-3 pr-11 pl-11 text-sm text-cft-carbon outline-none transition-colors placeholder:text-neutral-400 focus:border-cft-naranja focus:bg-white focus:ring-2 focus:ring-cft-naranja/20"
+            />
+            {busqueda && (
+              <button
+                type="button"
+                onClick={() => setBusqueda('')}
+                aria-label="Limpiar búsqueda"
+                className="absolute top-1/2 right-3 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+              >
+                <svg
+                  className="h-4 w-4"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  strokeWidth={2}
+                  stroke="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M6 18 18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            )}
+          </div>
+
+          {cargandoRed ? (
+            <p role="status" className="rounded-xl bg-neutral-50 py-8 text-center text-sm text-neutral-500">
+              Cargando tu red social…
+            </p>
+          ) : errorRed ? (
+            <div role="alert" className="rounded-xl border border-red-100 bg-red-50 p-4 text-sm text-red-700">
+              {errorRed}
+            </div>
+          ) : (
+            <div className="grid gap-5 sm:grid-cols-2">
+              <section aria-labelledby="titulo-siguiendo">
+                <h3
+                  id="titulo-siguiendo"
+                  className="mb-3 text-sm font-semibold text-cft-carbon"
+                >
+                  A quienes sigo
+                  <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-500">
+                    {amigosFiltrados.length}
+                  </span>
+                </h3>
+                <div className="space-y-2">
+                  {amigosFiltrados.map((usuario, indice) => {
+                    const nombre = `${usuario.name ?? ''} ${usuario.lastName ?? ''}`.trim() || 'Usuario'
+                    const inicialesUsuario =
+                      `${usuario.name?.[0] ?? ''}${usuario.lastName?.[0] ?? ''}`.toUpperCase() || 'U'
+                    return (
+                      <article
+                        key={usuario.id ?? usuario._id ?? `${nombre}-${indice}`}
+                        className="flex items-center gap-3 rounded-xl border border-neutral-200 p-3"
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cft-naranja to-cft-coral text-xs font-bold text-white">
+                          {inicialesUsuario}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-cft-carbon">
+                            {nombre}
+                          </p>
+                          {usuario.email && (
+                            <p className="truncate text-xs text-neutral-500">
+                              {usuario.email}
+                            </p>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
+                  {amigosFiltrados.length === 0 && (
+                    <p className="rounded-xl bg-neutral-50 px-4 py-6 text-center text-sm text-neutral-500">
+                      {busqueda ? 'Sin coincidencias.' : 'Todavía no sigues a nadie.'}
+                    </p>
+                  )}
+                </div>
+              </section>
+
+              <section aria-labelledby="titulo-seguidores">
+                <h3
+                  id="titulo-seguidores"
+                  className="mb-3 text-sm font-semibold text-cft-carbon"
+                >
+                  Mis seguidores
+                  <span className="ml-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-500">
+                    {seguidoresFiltrados.length}
+                  </span>
+                </h3>
+                <div className="space-y-2">
+                  {seguidoresFiltrados.map((usuario, indice) => {
+                    const nombre = `${usuario.name ?? ''} ${usuario.lastName ?? ''}`.trim() || 'Usuario'
+                    const inicialesUsuario =
+                      `${usuario.name?.[0] ?? ''}${usuario.lastName?.[0] ?? ''}`.toUpperCase() || 'U'
+                    return (
+                      <article
+                        key={usuario.id ?? usuario._id ?? `${nombre}-${indice}`}
+                        className="flex items-center gap-3 rounded-xl border border-neutral-200 p-3"
+                      >
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-cft-coral to-cft-durazno text-xs font-bold text-white">
+                          {inicialesUsuario}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-cft-carbon">
+                            {nombre}
+                          </p>
+                          {usuario.email && (
+                            <p className="truncate text-xs text-neutral-500">
+                              {usuario.email}
+                            </p>
+                          )}
+                        </div>
+                      </article>
+                    )
+                  })}
+                  {seguidoresFiltrados.length === 0 && (
+                    <p className="rounded-xl bg-neutral-50 px-4 py-6 text-center text-sm text-neutral-500">
+                      {busqueda ? 'Sin coincidencias.' : 'Todavía no tienes seguidores.'}
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   )
